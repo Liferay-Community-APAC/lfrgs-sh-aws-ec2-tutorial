@@ -1,0 +1,175 @@
+// High-availability architecture (deployment_mode = "ha"), as built by terraform/.
+// Render from the docs/ folder (the icon paths are relative):
+//   cd docs && dot -Tpng -Gdpi=144 architecture-ha.dot -o architecture-ha-graphviz.png
+//   cd docs && dot -Tsvg architecture-ha.dot -o architecture-ha-graphviz.svg
+
+digraph liferay_ec2_ha {
+  graph [
+    rankdir=LR, newrank=true, concentrate=true, compound=true, splines=spline,
+    nodesep=0.45, ranksep=0.9, pad="0.5,0.4",
+    fontname="Inter", bgcolor="white",
+    labelloc=t, labeljust=l,
+    label=<<TABLE BORDER="0" CELLPADDING="2" CELLSPACING="0">
+      <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="26" FACE="Inter SemiBold" COLOR="#111827">Liferay DXP on Amazon EC2: high availability</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT POINT-SIZE="13" COLOR="#4B5563">Two Liferay nodes in two Availability Zones behind one load balancer, with RDS Multi-AZ, EFS and a search node; GitHub Actions deploys one node at a time</FONT></TD></TR>
+      <TR><TD HEIGHT="6"></TD></TR>
+      <TR><TD ALIGN="LEFT"><TABLE BORDER="0" CELLPADDING="3" CELLSPACING="0"><TR>
+        <TD><FONT COLOR="#EA580C" POINT-SIZE="14"><B>━━━</B></FONT></TD><TD ALIGN="LEFT"><FONT POINT-SIZE="11.5" COLOR="#374151">User traffic</FONT></TD><TD WIDTH="22"></TD>
+        <TD><FONT COLOR="#2563EB" POINT-SIZE="14"><B>━━━</B></FONT></TD><TD ALIGN="LEFT"><FONT POINT-SIZE="11.5" COLOR="#374151">Build and deploy</FONT></TD><TD WIDTH="22"></TD>
+        <TD><FONT COLOR="#475569" POINT-SIZE="14"><B>━━━</B></FONT></TD><TD ALIGN="LEFT"><FONT POINT-SIZE="11.5" COLOR="#374151">Data</FONT></TD><TD WIDTH="22"></TD>
+        <TD><FONT COLOR="#7C3AED" POINT-SIZE="14"><B>╍╍╍</B></FONT></TD><TD ALIGN="LEFT"><FONT POINT-SIZE="11.5" COLOR="#374151">Replication and clustering</FONT></TD>
+      </TR></TABLE></TD></TR>
+      <TR><TD HEIGHT="14"></TD></TR>
+    </TABLE>>
+  ];
+  node  [shape=plain, fontname="Inter", fontsize=12];
+  edge  [fontname="Inter", fontsize=10, penwidth=1.8, arrowsize=0.8];
+
+  // ---------- People and the application repository ----------
+  subgraph cluster_people {
+    label=<<FONT FACE="Inter SemiBold" POINT-SIZE="13" COLOR="#374151">Users</FONT>>;
+    style="rounded,filled"; color="#9CA3AF"; fillcolor="#F9FAFB"; penwidth=1.5; margin=16;
+
+    users [label=<<TABLE BORDER="0" CELLSPACING="2">
+      <TR><TD FIXEDSIZE="TRUE" WIDTH="60" HEIGHT="60"><IMG SRC="icons/users.png" SCALE="TRUE"/></TD></TR>
+      <TR><TD><B>PoC users</B></TD></TR>
+      <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">browsers in allowed_cidrs</FONT></TD></TR></TABLE>>];
+  }
+
+  subgraph cluster_github {
+    label=<<FONT FACE="Inter SemiBold" POINT-SIZE="13" COLOR="#C2410C">Your Liferay Workspace (sample workspace repository)</FONT>>;
+    style="rounded,filled"; color="#EA580C"; fillcolor="#FFF7ED"; penwidth=1.5; margin=16;
+
+    repo [label=<<TABLE BORDER="0" CELLSPACING="2">
+      <TR><TD FIXEDSIZE="TRUE" WIDTH="56" HEIGHT="56"><IMG SRC="icons/github.png" SCALE="TRUE"/></TD></TR>
+      <TR><TD><B>Workspace repository</B></TD></TR>
+      <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">modules, client extensions</FONT></TD></TR></TABLE>>];
+    gha [label=<<TABLE BORDER="0" CELLSPACING="2">
+      <TR><TD FIXEDSIZE="TRUE" WIDTH="56" HEIGHT="56"><IMG SRC="icons/github-actions.png" SCALE="TRUE"/></TD></TR>
+      <TR><TD><B>GitHub Actions</B></TD></TR>
+      <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">build, push image, deploy</FONT></TD></TR></TABLE>>];
+  }
+
+  // ---------- AWS region ----------
+  subgraph cluster_region {
+    label=<<FONT FACE="Inter SemiBold" POINT-SIZE="13" COLOR="#1D4ED8">AWS region (for example ap-northeast-1)</FONT>>;
+    style="rounded,filled"; color="#3B82F6"; fillcolor="#EFF6FF"; penwidth=1.5; margin=18;
+
+    subgraph cluster_regional {
+      label=<<FONT FACE="Inter SemiBold" POINT-SIZE="12" COLOR="#475569">Regional services</FONT>>;
+      style="rounded,filled,dashed"; color="#94A3B8"; fillcolor="#FFFFFF"; penwidth=1.2; margin=14;
+
+      iam [label=<<TABLE BORDER="0" CELLSPACING="2">
+        <TR><TD FIXEDSIZE="TRUE" WIDTH="48" HEIGHT="48"><IMG SRC="icons/iam.png" SCALE="TRUE"/></TD></TR>
+        <TR><TD><B>IAM OIDC role</B></TD></TR>
+        <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">no stored AWS keys</FONT></TD></TR></TABLE>>];
+      ecr [label=<<TABLE BORDER="0" CELLSPACING="2">
+        <TR><TD FIXEDSIZE="TRUE" WIDTH="48" HEIGHT="48"><IMG SRC="icons/ecr.png" SCALE="TRUE"/></TD></TR>
+        <TR><TD><B>ECR</B></TD></TR>
+        <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">dxp-custom images</FONT></TD></TR></TABLE>>];
+      ssm [label=<<TABLE BORDER="0" CELLSPACING="2">
+        <TR><TD FIXEDSIZE="TRUE" WIDTH="48" HEIGHT="48"><IMG SRC="icons/ssm.png" SCALE="TRUE"/></TD></TR>
+        <TR><TD><B>Systems Manager</B></TD></TR>
+        <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">Run Command, Parameter Store</FONT></TD></TR></TABLE>>];
+      s3 [label=<<TABLE BORDER="0" CELLSPACING="2">
+        <TR><TD FIXEDSIZE="TRUE" WIDTH="48" HEIGHT="48"><IMG SRC="icons/s3.png" SCALE="TRUE"/></TD></TR>
+        <TR><TD><B>S3 artifact bucket</B></TD></TR>
+        <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">host files, license, builds</FONT></TD></TR></TABLE>>];
+    }
+
+    subgraph cluster_vpc {
+      label=<<FONT FACE="Inter SemiBold" POINT-SIZE="12" COLOR="#7C3AED">VPC 10.20.0.0/16</FONT>>;
+      style="rounded,filled"; color="#8B5CF6"; fillcolor="#FAF5FF"; penwidth=1.5; margin=16;
+
+      subgraph cluster_public {
+        label=<<FONT FACE="Inter SemiBold" POINT-SIZE="11.5" COLOR="#15803D">Public subnets (2 AZs)</FONT>>;
+        style="rounded,filled"; color="#22C55E"; fillcolor="#F0FDF4"; penwidth=1.2; margin=14;
+
+        alb [label=<<TABLE BORDER="0" CELLSPACING="2">
+          <TR><TD FIXEDSIZE="TRUE" WIDTH="56" HEIGHT="56"><IMG SRC="icons/alb.png" SCALE="TRUE"/></TD></TR>
+          <TR><TD><B>Application Load Balancer</B></TD></TR>
+          <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">HTTP 80 / HTTPS 443, sticky sessions</FONT></TD></TR></TABLE>>];
+        nat [label=<<TABLE BORDER="0" CELLSPACING="2">
+          <TR><TD FIXEDSIZE="TRUE" WIDTH="48" HEIGHT="48"><IMG SRC="icons/nat.png" SCALE="TRUE"/></TD></TR>
+          <TR><TD><B>NAT gateway</B></TD></TR>
+          <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">outbound for private subnets</FONT></TD></TR></TABLE>>];
+      }
+
+      subgraph cluster_azb {
+        label=<<FONT FACE="Inter SemiBold" POINT-SIZE="11.5" COLOR="#0369A1">Private subnet, Availability Zone b</FONT>>;
+        style="rounded,filled"; color="#0EA5E9"; fillcolor="#F0F9FF"; penwidth=1.2; margin=14;
+
+        node2 [label=<<TABLE BORDER="0" CELLSPACING="2">
+          <TR><TD COLSPAN="2" FIXEDSIZE="TRUE" WIDTH="56" HEIGHT="56"><IMG SRC="icons/ec2.png" SCALE="TRUE"/></TD></TR>
+          <TR><TD COLSPAN="2"><B>Liferay DXP node 2</B></TD></TR>
+          <TR><TD COLSPAN="2"><FONT POINT-SIZE="10.5" COLOR="#6B7280">EC2 m6i.xlarge, port 8080</FONT></TD></TR>
+          <TR><TD FIXEDSIZE="TRUE" WIDTH="40" HEIGHT="24"><IMG SRC="icons/docker.png" SCALE="TRUE"/></TD>
+              <TD FIXEDSIZE="TRUE" WIDTH="40" HEIGHT="24"><IMG SRC="icons/tomcat.png" SCALE="TRUE"/></TD></TR></TABLE>>];
+        rdsb [label=<<TABLE BORDER="0" CELLSPACING="2">
+          <TR><TD FIXEDSIZE="TRUE" WIDTH="50" HEIGHT="50"><IMG SRC="icons/rds.png" SCALE="TRUE"/></TD></TR>
+          <TR><TD><B>RDS standby</B></TD></TR>
+          <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">Multi-AZ, automatic failover</FONT></TD></TR></TABLE>>];
+      }
+
+      subgraph cluster_aza {
+        label=<<FONT FACE="Inter SemiBold" POINT-SIZE="11.5" COLOR="#0369A1">Private subnet, Availability Zone a</FONT>>;
+        style="rounded,filled"; color="#0EA5E9"; fillcolor="#F0F9FF"; penwidth=1.2; margin=14;
+
+        node1 [label=<<TABLE BORDER="0" CELLSPACING="2">
+          <TR><TD COLSPAN="2" FIXEDSIZE="TRUE" WIDTH="56" HEIGHT="56"><IMG SRC="icons/ec2.png" SCALE="TRUE"/></TD></TR>
+          <TR><TD COLSPAN="2"><B>Liferay DXP node 1</B></TD></TR>
+          <TR><TD COLSPAN="2"><FONT POINT-SIZE="10.5" COLOR="#6B7280">EC2 m6i.xlarge, port 8080</FONT></TD></TR>
+          <TR><TD FIXEDSIZE="TRUE" WIDTH="40" HEIGHT="24"><IMG SRC="icons/docker.png" SCALE="TRUE"/></TD>
+              <TD FIXEDSIZE="TRUE" WIDTH="40" HEIGHT="24"><IMG SRC="icons/tomcat.png" SCALE="TRUE"/></TD></TR></TABLE>>];
+        es [label=<<TABLE BORDER="0" CELLSPACING="2">
+          <TR><TD FIXEDSIZE="TRUE" WIDTH="50" HEIGHT="50"><IMG SRC="icons/elasticsearch.png" SCALE="TRUE"/></TD></TR>
+          <TR><TD><B>Elasticsearch 8.19</B></TD></TR>
+          <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">EC2 m6i.large, one node</FONT></TD></TR></TABLE>>];
+        rdsa [label=<<TABLE BORDER="0" CELLSPACING="2">
+          <TR><TD FIXEDSIZE="TRUE" WIDTH="50" HEIGHT="50"><IMG SRC="icons/rds.png" SCALE="TRUE"/></TD></TR>
+          <TR><TD><B>RDS PostgreSQL 16</B></TD></TR>
+          <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">primary, encrypted</FONT></TD></TR></TABLE>>];
+      }
+
+      efs [label=<<TABLE BORDER="0" CELLSPACING="2">
+        <TR><TD FIXEDSIZE="TRUE" WIDTH="50" HEIGHT="50"><IMG SRC="icons/efs.png" SCALE="TRUE"/></TD></TR>
+        <TR><TD><B>EFS</B></TD></TR>
+        <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">Documents and Media,</FONT></TD></TR>
+        <TR><TD><FONT POINT-SIZE="10.5" COLOR="#6B7280">mount targets in both AZs</FONT></TD></TR></TABLE>>];
+    }
+  }
+
+  // ---------- Ranks (left to right) ----------
+  { rank=same; users; repo; }
+  { rank=same; alb; gha; }
+  { rank=same; node1; node2; iam; ecr; }
+  { rank=same; rdsa; rdsb; es; efs; ssm; s3; }
+
+  // ---------- User traffic ----------
+  users -> alb [color="#EA580C", xlabel=<<FONT COLOR="#C2410C">HTTP(S)</FONT>>];
+  alb -> node1 [color="#EA580C", label=<<FONT COLOR="#C2410C">8080</FONT>>];
+  alb -> node2 [color="#EA580C", label=<<FONT COLOR="#C2410C">8080</FONT>>];
+
+  // ---------- Build and deploy ----------
+  repo -> gha [color="#2563EB", label=<<FONT COLOR="#1D4ED8">every push</FONT>>];
+  gha -> iam [color="#2563EB", label=<<FONT COLOR="#1D4ED8">OIDC</FONT>>];
+  iam -> ecr [color="#2563EB", label=<<FONT COLOR="#1D4ED8">push image</FONT>>];
+  iam -> ssm [color="#2563EB", label=<<FONT COLOR="#1D4ED8">send-command</FONT>>];
+  // One arrow for everything the instances get from the regional services.
+  ssm -> nat [ltail=cluster_regional, lhead=cluster_vpc, color="#2563EB", style=dashed, constraint=false,
+              label=<<FONT COLOR="#1D4ED8">rolling deploy (SSM), image pull (ECR), boot files (S3)</FONT>>];
+
+  // ---------- Data ----------
+  node1 -> rdsa [color="#475569", label=<<FONT COLOR="#334155">5432</FONT>>];
+  node2 -> rdsa [color="#475569"];
+  node1 -> es  [color="#475569", label=<<FONT COLOR="#334155">9200</FONT>>];
+  node2 -> es  [color="#475569"];
+  node1 -> efs [color="#475569", label=<<FONT COLOR="#334155">NFS 2049</FONT>>];
+  node2 -> efs [color="#475569"];
+  nat -> node2 [style=invis];
+
+  // ---------- Replication and clustering ----------
+  node1 -> node2 [dir=both, color="#7C3AED", style=dashed, constraint=false, label=<<FONT COLOR="#6D28D9">Cluster Link TCP 7800-7801</FONT>>];
+  rdsa -> rdsb [color="#7C3AED", style=dashed, constraint=false, label=<<FONT COLOR="#6D28D9">sync replication</FONT>>];
+
+}
