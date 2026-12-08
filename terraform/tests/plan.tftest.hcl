@@ -109,6 +109,10 @@ run "ha_docker_https" {
     error_message = "RDS must be encrypted, Multi-AZ, private"
   }
   assert {
+    condition     = length(aws_nat_gateway.main) == 1 && aws_route_table.private[0].route == aws_route_table.private[1].route
+    error_message = "by default HA must use one NAT gateway shared by both private route tables"
+  }
+  assert {
     condition     = aws_efs_file_system.doclib[0].encrypted
     error_message = "EFS must be encrypted"
   }
@@ -119,6 +123,34 @@ run "ha_docker_https" {
   assert {
     condition     = strcontains(aws_iam_role.github_actions[0].assume_role_policy, "repo:Liferay-Community-APAC@1/lfrgs-sh-aws-ec2-sample-workspace@2:")
     error_message = "immutable OIDC subject prefix must be used"
+  }
+}
+
+run "ha_nat_gateway_per_az" {
+  command = apply
+  variables {
+    deployment_mode    = "ha"
+    nat_gateway_per_az = true
+  }
+  assert {
+    condition     = length(aws_nat_gateway.main) == 2 && aws_nat_gateway.main[0].subnet_id != aws_nat_gateway.main[1].subnet_id
+    error_message = "nat_gateway_per_az must create one NAT gateway in each public subnet"
+  }
+  assert {
+    condition     = alltrue([for i in range(2) : one(aws_route_table.private[i].route).nat_gateway_id == aws_nat_gateway.main[i].id])
+    error_message = "each private route table must use the NAT gateway in its own Availability Zone"
+  }
+}
+
+run "single_no_nat" {
+  command = apply
+  variables {
+    deployment_mode    = "single"
+    nat_gateway_per_az = true
+  }
+  assert {
+    condition     = length(aws_nat_gateway.main) == 0 && length(aws_eip.nat) == 0
+    error_message = "single mode must not create NAT gateways"
   }
 }
 

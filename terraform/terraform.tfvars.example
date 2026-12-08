@@ -39,6 +39,7 @@ virtual_host        = ""
 
 # High availability sizing (used when deployment_mode = "ha")
 # liferay_node_count   = 2
+# nat_gateway_per_az   = true   # one NAT gateway per AZ (production; costs more)
 # liferay_heap         = "8g"
 # elasticsearch_heap   = "4g"
 # db_instance_class    = "db.m6g.large"

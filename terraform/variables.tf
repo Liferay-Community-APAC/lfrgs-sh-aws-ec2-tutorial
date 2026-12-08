@@ -65,6 +65,12 @@ variable "vpc_cidr" {
   default     = "10.20.0.0/16"
 }
 
+variable "nat_gateway_per_az" {
+  description = "ha mode: one NAT gateway per Availability Zone (two) instead of one, so losing one zone doesn't cut the other zone's outbound access. Each extra gateway adds an hourly charge plus data processing."
+  type        = bool
+  default     = false
+}
+
 variable "liferay_node_count" {
   description = "Number of Liferay instances in ha mode (spread across two Availability Zones). Ignored in single mode."
   type        = number
