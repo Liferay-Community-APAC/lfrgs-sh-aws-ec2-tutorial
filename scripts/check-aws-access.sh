@@ -40,11 +40,24 @@ check "SSM"                         aws ssm describe-instance-information --max-
 check "IAM (roles)"                 aws iam list-roles --query 'length(Roles)' --output text
 check "IAM (OIDC providers)"        aws iam list-open-id-connect-providers --query 'length(OpenIDConnectProviderList)' --output text
 check "ACM"                         aws acm list-certificates --max-items 1 --query 'length(CertificateSummaryList)' --output text
+check "GuardDuty (optional)"        aws guardduty list-detectors --query 'length(DetectorIds)' --output text
+check "CloudTrail (optional)"       aws cloudtrail describe-trails --query 'length(trailList)' --output text
+check "WAF (optional)"              aws wafv2 list-web-acls --scope REGIONAL --query 'length(WebACLs)' --output text
+check "CloudWatch alarms (optional)" aws cloudwatch describe-alarms --max-items 1 --query 'length(MetricAlarms)' --output text
+check "SNS (optional)"              aws sns list-topics --query 'length(Topics)' --output text
 check "AL2023 AMI parameter"        aws ssm get-parameter --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 --query Parameter.Value --output text
 
 echo
 echo "GitHub OIDC provider already in this account (set create_github_oidc_provider = false if listed):"
 aws iam list-open-id-connect-providers --query 'OpenIDConnectProviderList[].Arn' --output text 2> /dev/null | tr '\t' '\n' | grep token.actions.githubusercontent.com || echo "  none"
+
+echo
+echo "GuardDuty detector already in ${REGION} (keep enable_guardduty = false if listed):"
+aws guardduty list-detectors --region "${REGION}" --query 'DetectorIds' --output text 2> /dev/null | tr '\t' '\n' | grep . || echo "  none"
+
+echo
+echo "CloudTrail trails already logging this region (enable_cloudtrail is usually not needed if listed):"
+aws cloudtrail describe-trails --region "${REGION}" --query 'trailList[].Name' --output text 2> /dev/null | tr '\t' '\n' | grep . || echo "  none"
 
 echo
 if [ "${FAILURES}" -eq 0 ]; then
