@@ -8,6 +8,7 @@
 #   /opt/liferay-ec2/runtime/files/deploy/license.xml           (from S3, if uploaded)
 #   /opt/liferay-ec2/docker/.env                                (Docker Compose settings)
 #   /opt/liferay-ec2/runtime/tomcat.env                         (Tomcat runtime only)
+#   /opt/liferay-ec2/runtime/cloudwatch-agent.json              (CLOUDWATCH_LOGS=true only)
 #
 # The Docker runtime mounts runtime/files at /mnt/liferay/files; the Tomcat runtime copies it
 # into /opt/liferay. Safe to run again: it rewrites every file. Restart Liferay to apply changes.
@@ -169,6 +170,52 @@ ES_VERSION=${ES_VERSION}
 ES_HEAP=${ES_HEAP}
 ES_NETWORK_HOST=${ES_NETWORK_HOST}
 ENV
+
+# CloudWatch Logs: containers log through Docker's awslogs driver (compose.cloudwatch.yaml), and
+# the CloudWatch agent ships the bootstrap log, the Tomcat runtime's Liferay logs, and memory and
+# disk metrics. COMPOSE_FILE needs absolute paths: Compose resolves it from the current directory.
+AGENT_CONFIG="${RUNTIME_DIR}/cloudwatch-agent.json"
+
+if [ "${CLOUDWATCH_LOGS:-false}" = "true" ]; then
+	LOG_STREAM="${INSTANCE_NAME:-${STACK}-${ROLE}-${PRIVATE_IP}}"
+
+	cat >> "${COMPOSE_DIR}/.env" <<ENV
+COMPOSE_FILE=${COMPOSE_DIR}/compose.yaml:${COMPOSE_DIR}/compose.cloudwatch.yaml
+AWS_REGION=${REGION}
+LOG_GROUP_PREFIX=${LOG_GROUP_PREFIX}
+LOG_STREAM=${LOG_STREAM}
+ENV
+
+	COLLECT_LIST=$(jq -n --arg prefix "${LOG_GROUP_PREFIX}" --arg stream "${LOG_STREAM}" '[
+		{file_path: "/var/log/liferay-ec2-bootstrap.log", log_group_name: "\($prefix)/bootstrap", log_stream_name: $stream}
+	]')
+
+	# The Tomcat runtime logs to the journal and to Liferay's own daily files; ship the files.
+	if is_liferay_node && [ "${RUNTIME}" = "tomcat" ]; then
+		COLLECT_LIST=$(jq --arg prefix "${LOG_GROUP_PREFIX}" --arg stream "${LOG_STREAM}" '. + [
+			{file_path: "'"${LIFERAY_HOME}"'/logs/liferay.*.log", log_group_name: "\($prefix)/liferay", log_stream_name: $stream,
+			 multi_line_start_pattern: "^\\d{4}-\\d{2}-\\d{2} "}
+		]' <<< "${COLLECT_LIST}")
+	fi
+
+	# Memory and root disk use per instance (namespace CWAgent, dimension InstanceId), for the
+	# alarms in terraform/monitoring.tf. ${aws:InstanceId} is filled in by the agent.
+	jq -n --argjson collect "${COLLECT_LIST}" '{
+		agent: {run_as_user: "root"},
+		logs: {logs_collected: {files: {collect_list: $collect}}},
+		metrics: {
+			namespace: "CWAgent",
+			append_dimensions: {InstanceId: "${aws:InstanceId}"},
+			aggregation_dimensions: [["InstanceId"]],
+			metrics_collected: {
+				mem: {measurement: ["mem_used_percent"], metrics_collection_interval: 60},
+				disk: {measurement: ["used_percent"], resources: ["/"], metrics_collection_interval: 60}
+			}
+		}
+	}' > "${AGENT_CONFIG}"
+else
+	rm -f "${AGENT_CONFIG}"
+fi
 
 if is_liferay_node && [ "${RUNTIME}" = "tomcat" ]; then
 	# Corretto's real folder (for example /usr/lib/jvm/java-21-amazon-corretto.x86_64).

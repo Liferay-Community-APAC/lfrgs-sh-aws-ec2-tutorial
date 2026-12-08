@@ -4,7 +4,8 @@
 #   against mocked providers (terraform/tests/plan.tftest.hcl).
 # - shellcheck: every shell script.
 # - render-config: runs host/scripts/render-config.sh in an Amazon Linux 2023 container with fake
-#   AWS replies and checks the files it writes (tests/render-config.sh).
+#   AWS replies and checks the files it writes (tests/render-config.sh), and checks that the
+#   Compose files merge as expected, with and without CloudWatch Logs.
 
 name: Validate
 
@@ -60,5 +61,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Render the configuration in seven scenarios
+      - name: Render the configuration in nine scenarios
         run: docker run --rm -v "${PWD}:/src:ro" amazonlinux:2023 bash /src/tests/render-config.sh
+
+      - name: Compose files
+        working-directory: host/docker
+        env:
+          LIFERAY_IMAGE: liferay/dxp:2026.q3.8
+          DB_PASSWORD: not-a-secret
+          COMPOSE_PROFILES: liferay,db,search
+          AWS_REGION: ap-northeast-1
+          LOG_GROUP_PREFIX: /liferay-poc
+          LOG_STREAM: liferay-poc-liferay-1
+        run: |
+          docker compose -f compose.yaml config --format json > base.json
+          # Without CloudWatch Logs: Liferay rotates json-file logs, the others use Docker's default.
+          jq -e '.services.liferay.logging.driver == "json-file" and ([.services[].logging.driver] | index("awslogs") == null)' base.json
+
+          # With CloudWatch Logs, every service uses awslogs, and json-file's options are dropped.
+          docker compose -f compose.yaml -f compose.cloudwatch.yaml config --format json > cloudwatch.json
+          jq -e '[.services[].logging.driver] | unique == ["awslogs"]' cloudwatch.json
+          jq -e '.services.liferay.logging.options == {"awslogs-group": "/liferay-poc/liferay", "awslogs-region": "ap-northeast-1", "awslogs-stream": "liferay-poc-liferay-1", "max-buffer-size": "25m", "mode": "non-blocking"}' cloudwatch.json

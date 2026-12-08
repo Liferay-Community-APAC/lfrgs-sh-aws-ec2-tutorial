@@ -89,3 +89,8 @@ output "cloudtrail_bucket" {
   description = "S3 bucket holding the CloudTrail logs (enable_cloudtrail)."
   value       = var.enable_cloudtrail ? aws_s3_bucket.cloudtrail[0].bucket : null
 }
+
+output "log_groups" {
+  description = "CloudWatch Logs groups for the stack (enable_cloudwatch_logs), one stream per instance."
+  value       = sort([for g in aws_cloudwatch_log_group.stack : g.name])
+}

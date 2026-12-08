@@ -28,8 +28,9 @@ resource "aws_instance" "liferay" {
     bucket = aws_s3_bucket.artifacts.bucket
     region = var.region
     host_env = merge(local.host_env_common, {
-      ROLE         = "liferay"
-      CLUSTER_SIZE = tostring(local.node_count)
+      ROLE          = "liferay"
+      INSTANCE_NAME = "${var.name}-liferay-${count.index + 1}"
+      CLUSTER_SIZE  = tostring(local.node_count)
       # Node 1 starts first and creates the database; the others wait for it (bootstrap.sh).
       NODE_INDEX      = tostring(count.index + 1)
       FIRST_NODE_NAME = "${var.name}-liferay-1"
@@ -86,12 +87,13 @@ resource "aws_instance" "search" {
     bucket = aws_s3_bucket.artifacts.bucket
     region = var.region
     host_env = merge(local.host_env_common, {
-      ROLE         = "search"
-      CLUSTER_SIZE = "0"
-      DB_HOST      = ""
-      ES_URL       = "http://127.0.0.1:9200"
-      EFS_ID       = ""
-      DOCLIB_DIR   = ""
+      ROLE          = "search"
+      INSTANCE_NAME = "${var.name}-search"
+      CLUSTER_SIZE  = "0"
+      DB_HOST       = ""
+      ES_URL        = "http://127.0.0.1:9200"
+      EFS_ID        = ""
+      DOCLIB_DIR    = ""
     })
   })
 

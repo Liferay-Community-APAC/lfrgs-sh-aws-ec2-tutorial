@@ -1,7 +1,8 @@
 #
 # Optional CloudWatch alarms to an email address (README section 13): set alarm_email to turn them on.
 # They cover what AWS measures without an agent: the load balancer, EC2 status checks and CPU, and
-# RDS. Memory and disk use inside the instances need the CloudWatch agent (not installed here).
+# RDS. Memory and disk use inside the instances come from the CloudWatch agent, so those alarms
+# also need enable_cloudwatch_logs.
 #
 
 locals {
@@ -159,6 +160,44 @@ resource "aws_cloudwatch_metric_alarm" "instance_cpu" {
   statistic           = "Average"
   period              = 300
   evaluation_periods  = 3
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 85
+  treat_missing_data  = "missing"
+  alarm_actions       = [aws_sns_topic.alerts[0].arn]
+  ok_actions          = [aws_sns_topic.alerts[0].arn]
+}
+
+# Memory and root disk use, reported by the CloudWatch agent (enable_cloudwatch_logs). In single
+# mode the disk also holds the database, the search index and Documents and Media.
+resource "aws_cloudwatch_metric_alarm" "instance_memory" {
+  for_each = var.enable_cloudwatch_logs ? local.alarm_instances : {}
+
+  alarm_name          = "${var.name}-${each.key}-memory"
+  alarm_description   = "Memory use above 90% for 15 minutes on ${each.key}."
+  namespace           = "CWAgent"
+  metric_name         = "mem_used_percent"
+  dimensions          = { InstanceId = each.value }
+  statistic           = "Average"
+  period              = 300
+  evaluation_periods  = 3
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 90
+  treat_missing_data  = "missing"
+  alarm_actions       = [aws_sns_topic.alerts[0].arn]
+  ok_actions          = [aws_sns_topic.alerts[0].arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "instance_disk" {
+  for_each = var.enable_cloudwatch_logs ? local.alarm_instances : {}
+
+  alarm_name          = "${var.name}-${each.key}-disk"
+  alarm_description   = "Root disk above 85% full on ${each.key}."
+  namespace           = "CWAgent"
+  metric_name         = "disk_used_percent"
+  dimensions          = { InstanceId = each.value }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
   comparison_operator = "GreaterThanThreshold"
   threshold           = 85
   treat_missing_data  = "missing"
