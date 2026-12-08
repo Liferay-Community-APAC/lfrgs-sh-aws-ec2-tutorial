@@ -1,0 +1,38 @@
+# Added on top of compose.yaml when CloudWatch Logs is on (enable_cloudwatch_logs): render-config.sh
+# then sets COMPOSE_FILE=compose.yaml:compose.cloudwatch.yaml in .env, so every `docker compose`
+# command on the instance uses both files.
+#
+# Each container's output goes to the log group <LOG_GROUP_PREFIX>/<service>, in one stream per
+# instance (LOG_STREAM, the instance's Name tag). `docker logs` keeps working: Docker keeps a local
+# copy of logs sent to other drivers ("dual logging").
+#
+# non-blocking: if CloudWatch is slow or unreachable, the container keeps running and Docker
+# buffers up to max-buffer-size, dropping the oldest lines after that, rather than stalling Liferay.
+
+x-awslogs: &awslogs
+  awslogs-region: ${AWS_REGION:?set AWS_REGION in .env}
+  awslogs-stream: ${LOG_STREAM:?set LOG_STREAM in .env}
+  mode: non-blocking
+  max-buffer-size: 25m
+
+services:
+  liferay:
+    logging:
+      driver: awslogs
+      options:
+        <<: *awslogs
+        awslogs-group: ${LOG_GROUP_PREFIX:?set LOG_GROUP_PREFIX in .env}/liferay
+
+  postgres:
+    logging:
+      driver: awslogs
+      options:
+        <<: *awslogs
+        awslogs-group: ${LOG_GROUP_PREFIX:?set LOG_GROUP_PREFIX in .env}/postgres
+
+  elasticsearch:
+    logging:
+      driver: awslogs
+      options:
+        <<: *awslogs
+        awslogs-group: ${LOG_GROUP_PREFIX:?set LOG_GROUP_PREFIX in .env}/elasticsearch

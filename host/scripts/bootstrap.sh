@@ -29,6 +29,10 @@ if [ "${MODE}" = "ha" ] && is_liferay_node; then
 	dnf install -y -q amazon-efs-utils
 fi
 
+if [ "${CLOUDWATCH_LOGS:-false}" = "true" ]; then
+	dnf install -y -q amazon-cloudwatch-agent
+fi
+
 # Tomcat runtime: Java and the liferay user first, so the config and folders below get the right owner.
 if is_liferay_node && [ "${RUNTIME}" = "tomcat" ]; then
 	dnf install -y -q java-21-amazon-corretto-headless
@@ -85,6 +89,17 @@ fi
 #
 
 "${LIFERAY_EC2_DIR}/scripts/render-config.sh"
+
+# CloudWatch agent: ships the bootstrap log (and the Tomcat runtime's Liferay logs) and memory and
+# disk metrics, with the config render-config.sh wrote. Stopped again if CloudWatch Logs is turned off.
+CW_AGENT_CTL=/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl
+
+if [ -f "${RUNTIME_DIR}/cloudwatch-agent.json" ]; then
+	log "Starting the CloudWatch agent (logs to ${LOG_GROUP_PREFIX}/...)"
+	"${CW_AGENT_CTL}" -a fetch-config -m ec2 -s -c "file:${RUNTIME_DIR}/cloudwatch-agent.json" > /dev/null
+elif [ -x "${CW_AGENT_CTL}" ]; then
+	"${CW_AGENT_CTL}" -a stop > /dev/null || true
+fi
 
 if [ "${MODE}" = "single" ] || [ "${ROLE}" = "search" ]; then
 	if ! docker image inspect "liferay-elasticsearch:${ES_VERSION}" > /dev/null 2>&1; then

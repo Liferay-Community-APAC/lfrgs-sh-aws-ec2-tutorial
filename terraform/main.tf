@@ -36,6 +36,9 @@ locals {
     VIRTUAL_HOST    = var.virtual_host
     ALB_DNS_NAME    = aws_lb.main.dns_name
     MCP_ENABLED     = tostring(var.enable_mcp)
+    CLOUDWATCH_LOGS = tostring(var.enable_cloudwatch_logs)
+    # Log groups are /<name>/liferay and so on (logs.tf).
+    LOG_GROUP_PREFIX = local.log_group_prefix
   }
 }
 

@@ -45,6 +45,7 @@ virtual_host        = ""
 # db_instance_class    = "db.m6g.large"
 
 # Optional production hardening (section 14.1). All off by default.
+# enable_cloudwatch_logs = true          # container, bootstrap and Tomcat logs to CloudWatch Logs
 # alarm_email       = "ops@example.com"  # CloudWatch alarms by email (confirm the AWS email first)
 # waf_mode          = "count"            # off, count (log only) or block
 # enable_cloudtrail = true               # skip if the account already has a trail

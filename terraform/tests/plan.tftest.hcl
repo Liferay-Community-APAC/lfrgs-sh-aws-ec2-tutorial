@@ -81,6 +81,10 @@ run "single_docker" {
     error_message = "GuardDuty, CloudTrail, alarms and WAF must be off by default"
   }
   assert {
+    condition     = length(aws_cloudwatch_log_group.stack) == 0 && length(aws_iam_role_policy.instance_logs) == 0 && strcontains(aws_instance.liferay[0].user_data, "CLOUDWATCH_LOGS=false")
+    error_message = "CloudWatch Logs must be off by default"
+  }
+  assert {
     condition     = strcontains(aws_iam_role.github_actions[0].assume_role_policy, "repo:Liferay-Community-APAC/lfrgs-sh-aws-ec2-sample-workspace:")
     error_message = "OIDC trust must be scoped to the workspace repo"
   }
@@ -235,6 +239,45 @@ run "single_waf_count_alarms" {
     condition     = length(aws_cloudwatch_event_rule.guardduty_findings) == 0
     error_message = "no GuardDuty rule without enable_guardduty"
   }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.instance_disk) == 0
+    error_message = "no disk alarms without the CloudWatch agent (enable_cloudwatch_logs)"
+  }
+}
+
+run "ha_cloudwatch_logs" {
+  command = apply
+  variables {
+    deployment_mode        = "ha"
+    enable_cloudwatch_logs = true
+    log_retention_days     = 90
+    alarm_email            = "ops@example.com"
+  }
+  assert {
+    condition     = toset([for g in aws_cloudwatch_log_group.stack : g.name]) == toset(["/liferay-poc/liferay", "/liferay-poc/elasticsearch", "/liferay-poc/postgres", "/liferay-poc/bootstrap"]) && alltrue([for g in aws_cloudwatch_log_group.stack : g.retention_in_days == 90])
+    error_message = "four log groups under /<name>/ with log_retention_days"
+  }
+  assert {
+    condition     = strcontains(aws_iam_role_policy.instance_logs[0].policy, "log-group:/liferay-poc/*") && strcontains(aws_iam_role_policy.instance_logs[0].policy, "CWAgent") && !strcontains(aws_iam_role_policy.instance_logs[0].policy, "logs:*")
+    error_message = "instances may only write to this stack's log groups and the CWAgent namespace"
+  }
+  assert {
+    # Node 2 and the search node are new in this run; node 1 keeps its earlier user data (ignore_changes).
+    condition     = alltrue([for u in [aws_instance.liferay[1].user_data, aws_instance.search[0].user_data] : strcontains(u, "CLOUDWATCH_LOGS=true") && strcontains(u, "LOG_GROUP_PREFIX=/liferay-poc")])
+    error_message = "host.env must turn CloudWatch Logs on"
+  }
+  assert {
+    condition     = strcontains(aws_instance.liferay[1].user_data, "INSTANCE_NAME=liferay-poc-liferay-2")
+    error_message = "host.env must name node 2's log stream"
+  }
+  assert {
+    condition     = strcontains(aws_instance.search[0].user_data, "INSTANCE_NAME=liferay-poc-search")
+    error_message = "host.env must name the search node's log stream"
+  }
+  assert {
+    condition     = toset(keys(aws_cloudwatch_metric_alarm.instance_disk)) == toset(["liferay-1", "liferay-2", "search"]) && toset(keys(aws_cloudwatch_metric_alarm.instance_memory)) == toset(["liferay-1", "liferay-2", "search"])
+    error_message = "memory and disk alarms for every instance when the agent reports them"
+  }
 }
 
 run "no_github_no_license" {
@@ -283,4 +326,9 @@ run "reject_bad_alarm_email" {
   command = plan
   variables { alarm_email = "not-an-email" }
   expect_failures = [var.alarm_email]
+}
+run "reject_bad_log_retention" {
+  command = plan
+  variables { log_retention_days = 10 }
+  expect_failures = [var.log_retention_days]
 }

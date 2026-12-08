@@ -230,3 +230,20 @@ variable "waf_rate_limit" {
     error_message = "Use 100 or more requests per 5 minutes."
   }
 }
+
+variable "enable_cloudwatch_logs" {
+  description = "Send logs to CloudWatch Logs (<name>/liferay, /elasticsearch, /postgres, /bootstrap) through Docker's awslogs driver and the CloudWatch agent, which also reports memory and disk use. With alarm_email, adds memory and disk alarms per instance. Existing instances pick it up only after host.env is updated (README section 14.1)."
+  type        = bool
+  default     = false
+}
+
+variable "log_retention_days" {
+  description = "Days CloudWatch Logs keeps the stack's logs (enable_cloudwatch_logs)."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.log_retention_days)
+    error_message = "Use a retention CloudWatch Logs supports: 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 or 3653 days."
+  }
+}

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Tests host/scripts/render-config.sh without AWS: fake `aws` (SSM, S3) and instance metadata
-# replies, then checks every file it writes, in seven scenarios (single/HA, Docker/Tomcat,
-# search node, HTTPS with a virtual host, MCP on/off, license present/missing).
+# replies, then checks every file it writes, in nine scenarios (single/HA, Docker/Tomcat,
+# search node, HTTPS with a virtual host, MCP on/off, license present/missing, CloudWatch Logs).
 #
 # It writes to /etc/liferay-ec2 and /opt/liferay-ec2, so run it in a throwaway container,
 # with the repository mounted read-only at /src:
@@ -27,6 +27,9 @@ ALB=liferay-poc-123.ap-northeast-1.elb.amazonaws.com
 
 PASSED=0
 FAILED=0
+
+# render-config.sh uses jq for the CloudWatch agent config; bootstrap.sh installs it on the instances.
+command -v jq > /dev/null || dnf install -y -q jq > /dev/null
 
 check() {
 	local name="$1"
@@ -86,9 +89,9 @@ STUB
 chmod +x "${STUBS}/aws" "${STUBS}/curl"
 export PATH="${STUBS}:${PATH}"
 
-# Usage: scenario <name> <mode> <role> <runtime> <https> <virtual-host> <mcp> <has-license>
+# Usage: scenario <name> <mode> <role> <runtime> <https> <virtual-host> <mcp> <has-license> [cloudwatch]
 scenario() {
-	local name=$1 mode=$2 role=$3 runtime=$4 https=$5 vhost=$6 mcp=$7 license=$8
+	local name=$1 mode=$2 role=$3 runtime=$4 https=$5 vhost=$6 mcp=$7 license=$8 cloudwatch=${9:-false}
 	local db_host=127.0.0.1 es_url=http://127.0.0.1:9200 uid=1000 profiles
 
 	echo "== ${name}"
@@ -144,6 +147,9 @@ DB_HOST=${db_host}
 ES_URL=${es_url}
 EFS_ID=
 DOCLIB_DIR=/var/lib/liferay-ec2/document_library
+CLOUDWATCH_LOGS=${cloudwatch}
+LOG_GROUP_PREFIX=/liferay-poc
+INSTANCE_NAME=liferay-poc-${role}-1
 HOSTENV
 
 	if ! HAS_LICENSE=${license} bash "${EC2_DIR}/scripts/render-config.sh" > /tmp/render.log 2>&1; then
@@ -211,19 +217,43 @@ HOSTENV
 		fi
 	fi
 
+	local agent=${EC2_DIR}/runtime/cloudwatch-agent.json
+
+	if [ "${cloudwatch}" = true ]; then
+		check "COMPOSE_FILE adds compose.cloudwatch.yaml (absolute paths)" grep -qx "COMPOSE_FILE=${EC2_DIR}/docker/compose.yaml:${EC2_DIR}/docker/compose.cloudwatch.yaml" "${COMPOSE_ENV}"
+		check "Log group prefix and stream" grep -qx "LOG_STREAM=liferay-poc-${role}-1" "${COMPOSE_ENV}"
+		check "AWS_REGION for the awslogs driver" grep -qx AWS_REGION=ap-northeast-1 "${COMPOSE_ENV}"
+		check "Agent config is valid JSON" jq -e . "${agent}"
+		check "Agent ships the bootstrap log" jq -e '.logs.logs_collected.files.collect_list | any(.file_path == "/var/log/liferay-ec2-bootstrap.log" and .log_group_name == "/liferay-poc/bootstrap")' "${agent}"
+		# shellcheck disable=SC2016 # ${aws:InstanceId} is a literal the CloudWatch agent fills in
+		check "Agent reports memory and disk per instance" jq -e '.metrics.metrics_collected.mem and .metrics.metrics_collected.disk.resources == ["/"] and .metrics.append_dimensions.InstanceId == "${aws:InstanceId}" and .metrics.aggregation_dimensions == [["InstanceId"]]' "${agent}"
+
+		if [ "${role}" = liferay ] && [ "${runtime}" = tomcat ]; then
+			check "Agent ships Liferay's log files" jq -e '.logs.logs_collected.files.collect_list | any(.file_path == "/opt/liferay/logs/liferay.*.log" and .log_group_name == "/liferay-poc/liferay")' "${agent}"
+			check "Multi-line pattern matches a Liferay log line" grep -qP "$(jq -r '.logs.logs_collected.files.collect_list[] | select(.log_group_name == "/liferay-poc/liferay") | .multi_line_start_pattern' "${agent}")" <<< "2026-12-08 11:15:15.123 INFO  [main][StartupHelperUtil:72] Server startup"
+		else
+			check "No Liferay log files (the container logs through Docker)" jq -e '.logs.logs_collected.files.collect_list | length == 1' "${agent}"
+		fi
+	else
+		check "No COMPOSE_FILE" absent grep -q '^COMPOSE_FILE=' "${COMPOSE_ENV}"
+		check "No CloudWatch agent config" absent test -f "${agent}"
+	fi
+
 	cp "${COMPOSE_ENV}" /tmp/env.first
 	HAS_LICENSE=${license} bash "${EC2_DIR}/scripts/render-config.sh" > /dev/null 2>&1
 	check "Running again gives the same .env" same_file /tmp/env.first "${COMPOSE_ENV}"
 }
 
-#        name               mode   role    runtime https vhost               mcp   license
-scenario single-docker      single liferay docker  false ""                  true  1
-scenario single-tomcat      single liferay tomcat  false ""                  true  1
-scenario single-no-license  single liferay docker  false ""                  false 0
-scenario https-virtual-host single liferay docker  true  liferay.example.com true  1
-scenario ha-node-docker     ha     liferay docker  false ""                  true  1
-scenario ha-node-tomcat     ha     liferay tomcat  false ""                  false 1
-scenario ha-search-node     ha     search  docker  false ""                  true  1
+#        name                 mode   role    runtime https vhost               mcp   license cloudwatch
+scenario single-docker        single liferay docker  false ""                  true  1
+scenario single-tomcat        single liferay tomcat  false ""                  true  1
+scenario single-no-license    single liferay docker  false ""                  false 0
+scenario https-virtual-host   single liferay docker  true  liferay.example.com true  1
+scenario ha-node-docker       ha     liferay docker  false ""                  true  1
+scenario ha-node-tomcat       ha     liferay tomcat  false ""                  false 1
+scenario ha-search-node       ha     search  docker  false ""                  true  1
+scenario cloudwatch-docker    single liferay docker  false ""                  true  1       true
+scenario cloudwatch-tomcat-ha ha     liferay tomcat  false ""                  true  1       true
 
 echo
 echo "${PASSED} passed, ${FAILED} failed"
