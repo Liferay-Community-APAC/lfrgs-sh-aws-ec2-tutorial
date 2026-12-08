@@ -156,6 +156,6 @@ run "reject_one_ha_node" {
 }
 run "reject_bad_oidc_prefix" {
   command = plan
-  variables { github_oidc_subject_prefix = "LGSAPAC/x" }
+  variables { github_oidc_subject_prefix = "Liferay-Community-APAC/x" }
   expect_failures = [var.github_oidc_subject_prefix]
 }
