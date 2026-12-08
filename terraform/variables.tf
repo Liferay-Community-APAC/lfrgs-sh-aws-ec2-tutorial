@@ -65,6 +65,12 @@ variable "vpc_cidr" {
   default     = "10.20.0.0/16"
 }
 
+variable "nat_gateway_per_az" {
+  description = "ha mode: one NAT gateway per Availability Zone (two) instead of one, so losing one zone doesn't cut the other zone's outbound access. Each extra gateway adds an hourly charge plus data processing."
+  type        = bool
+  default     = false
+}
+
 variable "liferay_node_count" {
   description = "Number of Liferay instances in ha mode (spread across two Availability Zones). Ignored in single mode."
   type        = number
@@ -163,4 +169,64 @@ variable "force_destroy" {
   description = "Let terraform destroy delete the non-empty S3 bucket and ECR repository, and skip the final RDS snapshot. Keep true for a PoC only."
   type        = bool
   default     = true
+}
+
+#
+# Optional production hardening (all off by default; see README section 14.1).
+#
+
+variable "enable_guardduty" {
+  description = "Turn on Amazon GuardDuty threat detection in this region. Only one detector can exist per account and region: leave false if the account (or your AWS Organization) already has GuardDuty on."
+  type        = bool
+  default     = false
+}
+
+variable "enable_cloudtrail" {
+  description = "Create a multi-region CloudTrail trail that records every API call in the account to a private, encrypted S3 bucket. Leave false if the account (or your AWS Organization) already has a trail."
+  type        = bool
+  default     = false
+}
+
+variable "cloudtrail_retention_days" {
+  description = "Days to keep CloudTrail log files in the S3 bucket (enable_cloudtrail)."
+  type        = number
+  default     = 365
+
+  validation {
+    condition     = var.cloudtrail_retention_days >= 30
+    error_message = "Keep CloudTrail logs for at least 30 days."
+  }
+}
+
+variable "alarm_email" {
+  description = "Email address for CloudWatch alarms (load balancer, instances, RDS) and high-severity GuardDuty findings. Empty creates no alarms. AWS emails a confirmation link first: alerts arrive only after it is clicked."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.alarm_email == "" || can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.alarm_email))
+    error_message = "Use one email address, or leave it empty."
+  }
+}
+
+variable "waf_mode" {
+  description = "AWS WAF on the load balancer. off: no WAF. count: rules only log what they would block (start here and read the WAF logs). block: rules block matching requests."
+  type        = string
+  default     = "off"
+
+  validation {
+    condition     = contains(["off", "count", "block"], var.waf_mode)
+    error_message = "waf_mode must be off, count or block."
+  }
+}
+
+variable "waf_rate_limit" {
+  description = "Requests one IP address may send in 5 minutes before the WAF rate rule applies (waf_mode count or block). A Liferay page can load dozens of resources, and a whole office may share one IP: keep it generous."
+  type        = number
+  default     = 3000
+
+  validation {
+    condition     = var.waf_rate_limit >= 100 && var.waf_rate_limit <= 2000000000
+    error_message = "Use 100 or more requests per 5 minutes."
+  }
 }

@@ -16,6 +16,9 @@ mock_provider "aws" {
   mock_resource "aws_lb" { defaults = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:loadbalancer/app/mock/1", dns_name = "mock.elb.amazonaws.com" } }
   mock_resource "aws_lb_target_group" { defaults = { arn = "arn:aws:elasticloadbalancing:ap-northeast-1:123456789012:targetgroup/mock/1" } }
   mock_resource "aws_ssm_parameter" { defaults = { arn = "arn:aws:ssm:ap-northeast-1:123456789012:parameter/liferay-poc/mock" } }
+  mock_resource "aws_sns_topic" { defaults = { arn = "arn:aws:sns:ap-northeast-1:123456789012:liferay-poc-alerts" } }
+  mock_resource "aws_wafv2_web_acl" { defaults = { arn = "arn:aws:wafv2:ap-northeast-1:123456789012:regional/webacl/liferay-poc/mock" } }
+  mock_resource "aws_cloudwatch_log_group" { defaults = { arn = "arn:aws:logs:ap-northeast-1:123456789012:log-group:aws-waf-logs-liferay-poc" } }
 }
 mock_provider "random" {}
 
@@ -74,6 +77,10 @@ run "single_docker" {
     error_message = "GitHub Actions role expected when github_repository is set"
   }
   assert {
+    condition     = length(aws_guardduty_detector.main) == 0 && length(aws_cloudtrail.main) == 0 && length(aws_sns_topic.alerts) == 0 && length(aws_cloudwatch_metric_alarm.instance_status) == 0 && length(aws_wafv2_web_acl.main) == 0
+    error_message = "GuardDuty, CloudTrail, alarms and WAF must be off by default"
+  }
+  assert {
     condition     = strcontains(aws_iam_role.github_actions[0].assume_role_policy, "repo:Liferay-Community-APAC/lfrgs-sh-aws-ec2-sample-workspace:")
     error_message = "OIDC trust must be scoped to the workspace repo"
   }
@@ -109,6 +116,10 @@ run "ha_docker_https" {
     error_message = "RDS must be encrypted, Multi-AZ, private"
   }
   assert {
+    condition     = length(aws_nat_gateway.main) == 1 && aws_route_table.private[0].route == aws_route_table.private[1].route
+    error_message = "by default HA must use one NAT gateway shared by both private route tables"
+  }
+  assert {
     condition     = aws_efs_file_system.doclib[0].encrypted
     error_message = "EFS must be encrypted"
   }
@@ -119,6 +130,110 @@ run "ha_docker_https" {
   assert {
     condition     = strcontains(aws_iam_role.github_actions[0].assume_role_policy, "repo:Liferay-Community-APAC@1/lfrgs-sh-aws-ec2-sample-workspace@2:")
     error_message = "immutable OIDC subject prefix must be used"
+  }
+}
+
+run "ha_nat_gateway_per_az" {
+  command = apply
+  variables {
+    deployment_mode    = "ha"
+    nat_gateway_per_az = true
+  }
+  assert {
+    condition     = length(aws_nat_gateway.main) == 2 && aws_nat_gateway.main[0].subnet_id != aws_nat_gateway.main[1].subnet_id
+    error_message = "nat_gateway_per_az must create one NAT gateway in each public subnet"
+  }
+  assert {
+    condition     = alltrue([for i in range(2) : one(aws_route_table.private[i].route).nat_gateway_id == aws_nat_gateway.main[i].id])
+    error_message = "each private route table must use the NAT gateway in its own Availability Zone"
+  }
+}
+
+run "single_no_nat" {
+  command = apply
+  variables {
+    deployment_mode    = "single"
+    nat_gateway_per_az = true
+  }
+  assert {
+    condition     = length(aws_nat_gateway.main) == 0 && length(aws_eip.nat) == 0
+    error_message = "single mode must not create NAT gateways"
+  }
+}
+
+run "ha_hardening_all_on" {
+  command = apply
+  variables {
+    deployment_mode   = "ha"
+    enable_guardduty  = true
+    enable_cloudtrail = true
+    alarm_email       = "ops@example.com"
+    waf_mode          = "block"
+  }
+  assert {
+    condition     = aws_guardduty_detector.main[0].enable
+    error_message = "GuardDuty detector expected"
+  }
+  assert {
+    condition     = aws_cloudtrail.main[0].is_multi_region_trail && aws_cloudtrail.main[0].enable_log_file_validation && aws_cloudtrail.main[0].include_global_service_events
+    error_message = "CloudTrail must be multi-region, with log file validation and global service events"
+  }
+  assert {
+    condition     = aws_s3_bucket_public_access_block.cloudtrail[0].block_public_policy && aws_s3_bucket_public_access_block.cloudtrail[0].restrict_public_buckets
+    error_message = "the CloudTrail bucket must block public access"
+  }
+  assert {
+    condition     = strcontains(aws_s3_bucket_policy.cloudtrail[0].policy, "trail/liferay-poc") && strcontains(aws_s3_bucket_policy.cloudtrail[0].policy, "aws:SecureTransport")
+    error_message = "the CloudTrail bucket policy must be scoped to this trail and require TLS"
+  }
+  assert {
+    condition     = aws_sns_topic_subscription.alerts_email[0].endpoint == "ops@example.com" && aws_sns_topic_subscription.alerts_email[0].protocol == "email"
+    error_message = "alarms must email alarm_email"
+  }
+  assert {
+    condition     = toset(keys(aws_cloudwatch_metric_alarm.instance_status)) == toset(["liferay-1", "liferay-2", "search"])
+    error_message = "every instance needs a status-check alarm"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.rds_cpu) == 1 && length(aws_cloudwatch_metric_alarm.rds_free_storage) == 1 && length(aws_cloudwatch_metric_alarm.alb_no_healthy_hosts) == 1
+    error_message = "RDS and load balancer alarms expected in HA"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_event_target.guardduty_findings) == 1
+    error_message = "high GuardDuty findings must go to the alert topic"
+  }
+  assert {
+    condition     = aws_wafv2_web_acl.main[0].scope == "REGIONAL" && length(aws_wafv2_web_acl_association.alb) == 1
+    error_message = "a regional web ACL must be attached to the load balancer"
+  }
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.main[0].rule : r.name == "rate-limit-per-ip" ? length(r.action[0].block) == 1 : length(r.override_action[0].none) == 1])
+    error_message = "waf_mode = block must block with every rule"
+  }
+  assert {
+    condition     = startswith(aws_cloudwatch_log_group.waf[0].name, "aws-waf-logs-") && length(aws_wafv2_web_acl_logging_configuration.main[0].redacted_fields) == 2
+    error_message = "WAF must log to an aws-waf-logs- group with cookies and authorization redacted"
+  }
+}
+
+run "single_waf_count_alarms" {
+  command = apply
+  variables {
+    deployment_mode = "single"
+    alarm_email     = "ops@example.com"
+    waf_mode        = "count"
+  }
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.main[0].rule : r.name == "rate-limit-per-ip" ? length(r.action[0].count) == 1 : length(r.override_action[0].count) == 1])
+    error_message = "waf_mode = count must only count with every rule"
+  }
+  assert {
+    condition     = toset(keys(aws_cloudwatch_metric_alarm.instance_status)) == toset(["liferay-1"]) && length(aws_cloudwatch_metric_alarm.rds_cpu) == 0
+    error_message = "single mode: one instance alarm and no RDS alarms"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.guardduty_findings) == 0
+    error_message = "no GuardDuty rule without enable_guardduty"
   }
 }
 
@@ -158,4 +273,14 @@ run "reject_bad_oidc_prefix" {
   command = plan
   variables { github_oidc_subject_prefix = "Liferay-Community-APAC/x" }
   expect_failures = [var.github_oidc_subject_prefix]
+}
+run "reject_bad_waf_mode" {
+  command = plan
+  variables { waf_mode = "on" }
+  expect_failures = [var.waf_mode]
+}
+run "reject_bad_alarm_email" {
+  command = plan
+  variables { alarm_email = "not-an-email" }
+  expect_failures = [var.alarm_email]
 }

@@ -39,6 +39,13 @@ virtual_host        = ""
 
 # High availability sizing (used when deployment_mode = "ha")
 # liferay_node_count   = 2
+# nat_gateway_per_az   = true   # one NAT gateway per AZ (production; costs more)
 # liferay_heap         = "8g"
 # elasticsearch_heap   = "4g"
 # db_instance_class    = "db.m6g.large"
+
+# Optional production hardening (section 14.1). All off by default.
+# alarm_email       = "ops@example.com"  # CloudWatch alarms by email (confirm the AWS email first)
+# waf_mode          = "count"            # off, count (log only) or block
+# enable_cloudtrail = true               # skip if the account already has a trail
+# enable_guardduty  = true               # skip if the account already has GuardDuty

@@ -3,7 +3,7 @@
 **Product:** Liferay DXP 2026.Q3 (`2026.q3.8`) by default, or 2026.Q1 LTS (`2026.q1.13-lts`), self-hosted on Amazon EC2, deployed with Docker (or the traditional Tomcat bundle), with Liferay's MCP server on for Claude
 **Audience:** Partner and customer technical teams setting up a sandbox or proof-of-concept (PoC) environment
 **Prepared by:** Liferay Customer Success APAC
-**Status:** Draft, October 2026. Sections 2 to 9, 11, 12 and 15 tested on 22 and 23 October 2026 in Asia Pacific (Tokyo): single mode end to end with both the Docker and the Tomcat runtime, and high availability with the Docker runtime (two clustered nodes, RDS Multi-AZ, EFS, failover, cache replication, rolling CI deploy). All of that ran with **DXP 2026.Q1.13 LTS**. The default is now **2026.Q3.8** with the MCP server on (sections 11.1 and 11.2); the 2026.Q3 build and image pass in GitHub Actions ([run 39884204915](https://github.com/Liferay-Community-APAC/lfrgs-sh-aws-ec2-sample-workspace/actions/runs/39884204915)), but **2026.Q3 and MCP haven't been run on AWS yet**. Also not yet run on AWS: section 10 (HTTPS), section 13 (backups and monitoring) and high availability with the Tomcat runtime. The Terraform passes `terraform validate` and `terraform test` (single and high availability planned against mocked AWS providers), every shell script passes ShellCheck, `render-config.sh` passes 112 checks in seven scenarios without AWS (all run by `.github/workflows/validate.yml` on every push), and the sample workspace's build and `linux/amd64` image jobs passed in GitHub Actions on 22 October 2026 ([run 39708712711](https://github.com/Liferay-Community-APAC/lfrgs-sh-aws-ec2-sample-workspace/actions/runs/39708712711)). Items to confirm are marked **🔎 Verify**.
+**Status:** Draft, October 2026. Sections 2 to 9, 11, 12 and 15 tested on 22 and 23 October 2026 in Asia Pacific (Tokyo): single mode end to end with both the Docker and the Tomcat runtime, and high availability with the Docker runtime (two clustered nodes, RDS Multi-AZ, EFS, failover, cache replication, rolling CI deploy). All of that ran with **DXP 2026.Q1.13 LTS**. The default is now **2026.Q3.8** with the MCP server on (sections 11.1 and 11.2); the 2026.Q3 build and image pass in GitHub Actions ([run 39884204915](https://github.com/Liferay-Community-APAC/lfrgs-sh-aws-ec2-sample-workspace/actions/runs/39884204915)), but **2026.Q3 and MCP haven't been run on AWS yet**. Also not yet run on AWS: section 10 (HTTPS), section 13 (backups and monitoring), the optional hardening in section 14.1 and high availability with the Tomcat runtime. The Terraform passes `terraform validate` and `terraform test` (single and high availability planned against mocked AWS providers), every shell script passes ShellCheck, `render-config.sh` passes 112 checks in seven scenarios without AWS (all run by `.github/workflows/validate.yml` on every push), and the sample workspace's build and `linux/amd64` image jobs passed in GitHub Actions on 22 October 2026 ([run 39708712711](https://github.com/Liferay-Community-APAC/lfrgs-sh-aws-ec2-sample-workspace/actions/runs/39708712711)). Items to confirm are marked **🔎 Verify**.
 
 > ⚠️ **Unofficial documentation, for reference only.** This guide is not official Liferay documentation and is not supported by Liferay. It reflects one team's tests and may be incomplete or out of date. For official, supported guidance, see **[learn.liferay.com](https://learn.liferay.com)**, and check Liferay's [compatibility matrix](https://help.liferay.com/hc/en-us/articles/360049238151) before relying on any combination of versions here.
 
@@ -21,7 +21,7 @@ The step-by-step guide below is the source of truth; the files implement it. Ter
 | File | Used in | Purpose |
 | --- | --- | --- |
 | `scripts/check-aws-access.sh` | Section 4.4 | Read-only check that your AWS credentials reach every service the guide uses |
-| `terraform/` | Sections 5, 6 | VPC, security groups, ALB, EC2, RDS, EFS, S3, ECR, SSM parameters, IAM and the GitHub OIDC role |
+| `terraform/` | Sections 5, 6, 14.1 | VPC, security groups, ALB, EC2, RDS, EFS, S3, ECR, SSM parameters, IAM and the GitHub OIDC role; optional WAF, GuardDuty, CloudTrail and CloudWatch alarms (`waf.tf`, `audit.tf`, `monitoring.tf`) |
 | `terraform/terraform.tfvars.example` | Section 5 | Every option: single or high availability, Docker or Tomcat, versions, sizes |
 | `terraform/templates/user-data.sh.tftpl` | Section 7 | EC2 user data: writes `/etc/liferay-ec2/host.env`, copies `host/` from S3, runs the bootstrap |
 | `license/README.md` | Section 2.3 | Where to put your activation key locally (never committed) |
@@ -42,6 +42,7 @@ The step-by-step guide below is the source of truth; the files implement it. Ter
 | `tests/render-config.sh` | Development | Runs `render-config.sh` in an Amazon Linux 2023 container with fake AWS replies and checks every file it writes |
 | `.github/workflows/validate.yml` | Development | Runs both tests, `terraform fmt` / `validate` and ShellCheck on every push and pull request |
 | `docs/architecture-*.mmd` / `.png` | Section 1 | Architecture diagrams (Mermaid source and rendered images) |
+| `docs/architecture-ha.dot`, `docs/icons/` | Section 1 | The high-availability diagram again, drawn with Graphviz and product icons |
 | [Liferay-Community-APAC/lfrgs-sh-aws-ec2-sample-workspace](https://github.com/Liferay-Community-APAC/lfrgs-sh-aws-ec2-sample-workspace) (separate repo) | Section 12 | Liferay Workspace with a sample module and client extension, and GitHub Actions that build, push to ECR and deploy to these instances |
 
 ---
@@ -104,6 +105,8 @@ In both runtimes PostgreSQL (single mode) and Elasticsearch run as containers wi
 ![High-availability architecture](docs/architecture-ha.png)
 
 The diagram sources are in [`docs/`](docs/) (Mermaid). After editing one, re-render it with `npx -y @mermaid-js/mermaid-cli -i docs/architecture-ha.mmd -o docs/architecture-ha.png -b white -s 2`.
+
+The same high-availability stack, drawn with Graphviz and product icons: [`docs/architecture-ha-graphviz.png`](docs/architecture-ha-graphviz.png). Re-render it from `docs/` with `dot -Tpng -Gdpi=144 architecture-ha.dot -o architecture-ha-graphviz.png` (needs Graphviz). Neither diagram shows the optional hardening in section 14.1.
 
 **Responsibilities when self-hosting:** Liferay supports the DXP image and bundle. Your team owns the AWS account, network, instances, database, search, storage, TLS, DNS, backups, monitoring, patching and secrets.
 
@@ -390,7 +393,7 @@ GitHub OIDC provider already in this account (set create_github_oidc_provider = 
 All services reachable
 ```
 
-The numbers are counts of what already exists: `Region` shows the number of Availability Zones (Tokyo has 3), `VPC ... 1` is the default VPC, and `IAM (roles) 3` are AWS service-linked roles. The AMI ID differs by region and date. If a GitHub OIDC provider **is** listed, set `create_github_oidc_provider = false` in section 5.
+The script now also checks five services used only by the optional hardening in section 14.1 (GuardDuty, CloudTrail, WAF, CloudWatch alarms, SNS) and lists any GuardDuty detector or CloudTrail trail the account already has. Those lines came after the test above, so they aren't in the tested output. The numbers are counts of what already exists: `Region` shows the number of Availability Zones (Tokyo has 3), `VPC ... 1` is the default VPC, and `IAM (roles) 3` are AWS service-linked roles. The AMI ID differs by region and date. If a GitHub OIDC provider **is** listed, set `create_github_oidc_provider = false` in section 5.
 
 | Result | Cause | Fix |
 | --- | --- | --- |
@@ -431,6 +434,7 @@ Edit `terraform/terraform.tfvars`. The important settings:
 | `create_github_oidc_provider` | `true` | `false` if the account already has one (section 4.4) |
 | `acm_certificate_arn`, `virtual_host` | empty | HTTPS and your own domain, section 10 |
 | `liferay_node_count`, `liferay_heap`, `elasticsearch_heap`, `db_instance_class` | `2`, `6g`, `2g`, `db.m6g.large` | HA sizing. With HA, raise `liferay_heap` to `8g` (Liferay has the instance to itself) |
+| `nat_gateway_per_az`, `enable_guardduty`, `enable_cloudtrail`, `alarm_email`, `waf_mode` | `false`, `false`, `false`, empty, `off` | Optional production hardening, all off by default: section 14.1 |
 | `force_destroy` | `true` | Lets `terraform destroy` delete the bucket, ECR images and RDS without a final snapshot. **Set to `false` for anything you want to keep** |
 
 > 💡 **Remote state:** Terraform keeps state, including the generated passwords, in `terraform/terraform.tfstate` by default. For a shared PoC, store it in an encrypted, private S3 bucket with a [`backend "s3"`](https://developer.hashicorp.com/terraform/language/backend/s3) block instead, and never commit it (it is in `.gitignore`).
@@ -447,7 +451,7 @@ terraform -chdir=terraform plan -out=liferay.tfplan
 
 - `init`: `Installed hashicorp/aws v6.x` and `Installed hashicorp/random v3.x` (both `signed by HashiCorp`), then `Terraform has been successfully initialized!`. The versions come from the committed `.terraform.lock.hcl`.
 - `validate`: `Success! The configuration is valid.`
-- `plan`: ends with **`Plan: 58 to add, 0 to change, 0 to destroy.`** in single mode (tested). In HA: **`Plan: 78 to add, 0 to change, 0 to destroy.`** (tested), adding RDS, EFS, the NAT gateway, the search instance, a second Liferay node and their security groups.
+- `plan`: ends with **`Plan: 59 to add, 0 to change, 0 to destroy.`** in single mode. In HA: **`Plan: 79 to add, 0 to change, 0 to destroy.`**, adding RDS, EFS, the NAT gateway, the search instance, a second Liferay node and their security groups. The tests counted 58 and 78; the private subnets have had one route table each (one more resource) since then. The optional settings in section 14.1 add more.
 
 Read the plan before applying. In single mode it should contain:
 
@@ -473,7 +477,7 @@ What gets created:
 | Resource | Single | HA |
 | --- | --- | --- |
 | VPC, 2 public and 2 private subnets in 2 AZs, internet gateway, S3 gateway endpoint | ✔ | ✔ |
-| NAT gateway and Elastic IP | | ✔ |
+| NAT gateway and Elastic IP (one per AZ with `nat_gateway_per_az`) | | ✔ |
 | Security groups: ALB (80/443 from `allowed_cidrs`), Liferay (8080 from the ALB; 7800-7801 between nodes in HA), search (9200 from Liferay), RDS (5432 from Liferay), EFS (2049 from Liferay) | ✔ | ✔ |
 | ALB, target group (health check `/c/portal/robots`, sticky sessions), HTTP listener (HTTPS when a certificate is set) | ✔ | ✔ |
 | Liferay EC2 instances (Amazon Linux 2023, IMDSv2 only, encrypted gp3) | 1 | `liferay_node_count` |
@@ -485,6 +489,7 @@ What gets created:
 | SSM parameters `/<name>/db/password` and `/<name>/liferay/admin-password` (SecureString, random) | ✔ | ✔ |
 | IAM instance role (SSM, ECR read, the bucket, the stack's parameters) | ✔ | ✔ |
 | GitHub OIDC provider and the GitHub Actions role (ECR push, `builds/` upload, SSM Run Command on this stack's instances only) | ✔ | ✔ |
+| Optional (section 14.1): WAF web ACL and its log group, GuardDuty detector, CloudTrail trail and bucket, SNS topic and CloudWatch alarms | off | off |
 
 ### Verify
 
@@ -1358,7 +1363,7 @@ while :; do echo "$(date -u +%T) $(curl -s -o /dev/null --max-time 5 -w '%{http_
 | Search index | Rebuildable | Rebuildable | **Reindex all** after a restore; snapshots to S3 with the `repository-s3` plugin for large indexes 🔎 |
 | Instance config | In Git and S3 | Same | `terraform apply` + bootstrap recreates any instance |
 | Logs | `docker logs liferay`, `/opt/liferay/tomcat/logs` | Same, per node | Install the CloudWatch agent (or ship Docker logs with the `awslogs` driver) for central logs 🔎 |
-| Metrics and alarms | EC2 status checks | Plus ALB `UnHealthyHostCount`, RDS CPU, storage, connections | CloudWatch alarms to an SNS topic |
+| Metrics and alarms | EC2 status checks | Plus ALB `UnHealthyHostCount`, RDS CPU, storage, connections | Set `alarm_email` (section 14.1): CloudWatch alarms to an SNS topic. Memory and disk inside the instances need the CloudWatch agent 🔎 |
 | Patching | `dnf upgrade` via SSM Patch Manager | Same, one node at a time | Rebuild images for container base updates |
 
 > ⚠️ **Single mode has no backups until you add them.** Create an AWS Backup plan for the instance (tag-based on `LiferayStack`) before you put anything you care about on it. Test a restore once.
@@ -1376,14 +1381,52 @@ Consistent backups: Liferay's database and Documents and Media must be restored 
 | Database | RDS Multi-AZ `db.m6g.large`, no TLS | RDS with TLS (`sslmode=require`, `rds.force_ssl=1`), Performance Insights, deletion protection (`force_destroy = false`) |
 | Search | 1 Elasticsearch node, security off | 3-node Elasticsearch cluster across AZs, or Elastic Cloud on AWS, with TLS and authentication (`authenticationEnabled`, `httpSSLEnabled`) 🔎 |
 | Documents and Media | EFS | EFS, or Liferay's S3 store |
-| Network | 1 NAT gateway | 1 NAT gateway per AZ; VPC endpoints for ECR, SSM and logs |
-| Edge | ALB, `allowed_cidrs` | ALB with AWS WAF, HTTPS only, CloudFront for static assets |
+| Network | 1 NAT gateway | 1 NAT gateway per AZ (`nat_gateway_per_az`, 14.1); VPC endpoints for ECR, SSM and logs |
+| Edge | ALB, `allowed_cidrs` | ALB with AWS WAF (`waf_mode`, 14.1), HTTPS only, CloudFront for static assets |
+| Audit and threat detection | None | CloudTrail and GuardDuty (`enable_cloudtrail`, `enable_guardduty`, 14.1), usually set up once for the whole AWS Organization |
 | Secrets | SSM Parameter Store, Terraform state | Same with a customer-managed KMS key, or Secrets Manager with rotation; remote, encrypted Terraform state |
 | CI/CD | Deploy on push to `main` after approval | Separate stacks per environment (`dev`, `uat`, `prod`), promotion by tag, required reviewers on `prod` |
-| Observability | Logs on the instance | CloudWatch Logs and alarms, or your APM; Liferay's own monitoring |
+| Observability | Logs on the instance | CloudWatch alarms (`alarm_email`, 14.1) and CloudWatch Logs, or your APM; Liferay's own monitoring |
 | Email | None (notifications skipped) | Amazon SES (or your SMTP relay) with a verified sender domain |
 | Client IP | Liferay sees the ALB's IP | Tomcat `RemoteIpValve` trusting the ALB subnets, so audit logs and IP rules see the real user 🔎 |
 | Upgrades | Swap image/bundle | Liferay's upgrade process (database upgrade tool), rehearsed on a copy of production |
+
+### 14.1 Optional hardening in this repository
+
+> 🔎 **Not yet run on AWS.** These settings pass `terraform validate` and `terraform test` against mocked providers (`ha_hardening_all_on`, `single_waf_count_alarms`, `ha_nat_gateway_per_az`), but none has been applied to a real account yet. Try them on a PoC stack before relying on them.
+
+Five settings in `terraform/terraform.tfvars` turn on parts of the production column above. All are off by default, so a sandbox stays as cheap as before. Turn on any mix, then `plan` and `apply` as in sections 5 and 6.
+
+| Setting | What it creates | Cost (rough) | Notes |
+| --- | --- | --- | --- |
+| `nat_gateway_per_az = true` | A second NAT gateway and Elastic IP, and a route from each private subnet to the gateway in its own AZ | One more NAT gateway: about USD 45 a month in Tokyo, plus data processing | HA only. Without it, losing AZ a also cuts AZ b's outbound access (image pulls, SSM, updates) |
+| `alarm_email = "ops@example.com"` | An SNS topic `<name>-alerts` with an email subscription, and CloudWatch alarms: no healthy node, unhealthy node for 3 minutes, 10+ load balancer 5xx in 5 minutes, status check and CPU above 85% on each instance, and RDS CPU and free storage (HA) | USD 0.10 per alarm a month: about USD 1 for HA (11 alarms) | AWS emails a **confirmation link** first; no alerts arrive until it is clicked. With `enable_guardduty`, high and critical findings (severity 7+) go to the same address |
+| `waf_mode = "count"`, then `"block"` | A regional web ACL on the load balancer: a rate limit per IP (`waf_rate_limit`, default 3,000 requests in 5 minutes) and AWS managed rules (IP reputation, known bad inputs, common rule set). Logs go to the log group `aws-waf-logs-<name>` (30 days), with cookies and `Authorization` headers redacted | About USD 5 a month for the web ACL, USD 1 per rule, plus USD 0.60 per million requests and log storage | Start in `count`: rules only log what they would block. `SizeRestrictions_BODY` (bodies over 8 KB: uploads, large forms) and `CrossSiteScripting_BODY` (HTML from web content editors) stay in count even in `block` mode, because normal Liferay use trips them 🔎 |
+| `enable_cloudtrail = true` | A multi-region trail `<name>` with log file validation, writing to a private, encrypted bucket `<name>-trail-<account-id>-<region>` that only accepts TLS and expires files after `cloudtrail_retention_days` (365) | The first trail's management events are free; S3 storage | Skip it if `scripts/check-aws-access.sh` lists a trail already: a second trail costs money and adds nothing |
+| `enable_guardduty = true` | A GuardDuty detector in this region | Based on events analysed; a 30-day free trial on first use | Only one detector per account and region: if the script lists one, keep this `false` or `apply` fails |
+
+`PowerUserAccess` (section 4.2) covers all of them. GuardDuty creates its service-linked role on first use, which `PowerUserAccess` allows.
+
+#### Check the WAF before blocking
+
+With `waf_mode = "count"`, use Liferay as normally as you can for a few days: sign in, edit web content, upload documents, run your client extensions. Then list what the rules would have blocked:
+
+```bash
+aws logs filter-log-events --log-group-name "aws-waf-logs-<name>" --filter-pattern '"COUNT"' \
+  --query 'events[].message' --output text | head -5
+```
+
+Each event is one request as JSON: `httpRequest.uri` is the page, and the rule that matched is the `ruleId` under `nonTerminatingMatchingRules` (rate limit, whole rule groups) or under `ruleGroupList[].nonTerminatingMatchingRules` (single rules inside a group). If a rule matches legitimate traffic, add its name to `waf_common_rules_count_only` in `terraform/waf.tf` (common rule set rules) before switching to `waf_mode = "block"`. The **AWS WAF** console shows the same matches under **Web ACLs** → `<name>` → **Sampled requests**.
+
+#### Verify
+
+```bash
+terraform -chdir=terraform output alarm_topic_arn waf_web_acl cloudtrail_bucket
+aws cloudwatch describe-alarms --alarm-name-prefix "<name>-" --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
+aws wafv2 get-web-acl-for-resource --resource-arn "$(aws elbv2 describe-load-balancers --names <name> --query 'LoadBalancers[0].LoadBalancerArn' --output text)" --query 'WebACL.Name' --output text
+```
+
+Expected: every alarm in `OK` a few minutes after the apply (instance alarms can show `INSUFFICIENT_DATA` at first), and the web ACL name `<name>`. To test the email, stop Liferay on one node (`sudo docker stop liferay`, or `sudo systemctl stop liferay` with the Tomcat runtime): `<name>-alb-unhealthy-hosts` should email you within about 4 minutes, and again when you start it.
 
 ---
 

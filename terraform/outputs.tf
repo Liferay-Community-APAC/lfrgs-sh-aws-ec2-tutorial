@@ -74,3 +74,18 @@ output "github_settings_commands" {
     "gh variable set LIFERAY_RUNTIME --repo ${var.github_repository} --body ${var.liferay_runtime}",
   ]) : null
 }
+
+output "alarm_topic_arn" {
+  description = "SNS topic for alarms (alarm_email). Confirm the subscription email AWS sends first."
+  value       = local.alarms ? aws_sns_topic.alerts[0].arn : null
+}
+
+output "waf_web_acl" {
+  description = "WAF web ACL name and mode (waf_mode), and its log group."
+  value       = local.waf ? "${aws_wafv2_web_acl.main[0].name} (${var.waf_mode}), logs: ${aws_cloudwatch_log_group.waf[0].name}" : null
+}
+
+output "cloudtrail_bucket" {
+  description = "S3 bucket holding the CloudTrail logs (enable_cloudtrail)."
+  value       = var.enable_cloudtrail ? aws_s3_bucket.cloudtrail[0].bucket : null
+}
